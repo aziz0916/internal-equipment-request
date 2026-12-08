@@ -1,0 +1,51 @@
+name: internal-equipment-request
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: equipment_request
+      POSTGRES_USER: equipment_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?請先在 .env 設定資料庫密碼}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U equipment_user -d equipment_request"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  nocobase:
+    image: nocobase/nocobase:2.1.31
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_KEY: ${APP_KEY:?請先在 .env 設定應用程式金鑰}
+      DB_DIALECT: postgres
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: equipment_request
+      DB_USER: equipment_user
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: Asia/Taipei
+    ports:
+      - "127.0.0.1:13006:80"
+    volumes:
+      - nocobase_storage:/app/nocobase/storage
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.20.7
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?請先在 .env 設定 n8n 加密金鑰}
+      GENERIC_TIMEZONE: Asia/Taipei
+      TZ: Asia/Taipei
+    ports:
+      - "127.0.0.1:5688:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+volumes:
+  postgres_data:
+  nocobase_storage:
+  n8n_data:

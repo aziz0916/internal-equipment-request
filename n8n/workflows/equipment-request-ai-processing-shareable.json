@@ -1,0 +1,281 @@
+﻿{
+    "name":  "設備申請－AI 資料整理（Gemini 測試）",
+    "nodes":  [
+                  {
+                      "parameters":  {
+
+                                     },
+                      "type":  "n8n-nodes-base.manualTrigger",
+                      "typeVersion":  1,
+                      "position":  [
+                                       -16,
+                                       0
+                                   ],
+                      "id":  "adc1ec37-5888-4dec-89cc-286236f14520",
+                      "name":  "When clicking ‘Execute workflow’"
+                  },
+                  {
+                      "parameters":  {
+                                         "operation":  "executeQuery",
+                                         "query":  "WITH next_request AS (\n  SELECT id\n  FROM equipment_requests\n  WHERE ai_status = \u0027pending\u0027\n  ORDER BY \"createdAt\" ASC, id ASC\n  FOR UPDATE SKIP LOCKED\n  LIMIT 1\n)\nUPDATE equipment_requests AS request\nSET\n  ai_status = \u0027processing\u0027,\n  ai_processing_started_at = date_trunc(\u0027milliseconds\u0027, NOW())\nFROM next_request\nWHERE request.id = next_request.id\nRETURNING\n  request.id,\n  request.applicant_name,\n  request.department,\n  request.equipment_type,\n  request.quantity,\n  request.required_date,\n  request.request_reason,\n  request.ai_status,\n  request.ai_processing_started_at;",
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "type":  "n8n-nodes-base.postgres",
+                      "typeVersion":  2.6,
+                      "position":  [
+                                       160,
+                                       0
+                                   ],
+                      "id":  "3739a03d-7671-40d5-b92d-763ec3ecf5f2",
+                      "name":  "Execute a SQL query"
+                  },
+                  {
+                      "parameters":  {
+                                         "operation":  "executeQuery",
+                                         "query":  "UPDATE equipment_requests\nSET\n  ai_summary = $1,\n  ai_category = $2,\n  ai_status = \u0027success\u0027\nWHERE id = $3::bigint\n  AND ai_status = \u0027processing\u0027\n  AND ai_processing_started_at = $4::timestamptz\nRETURNING id, ai_summary, ai_category, ai_status;",
+                                         "options":  {
+                                                         "queryReplacement":  "={{ [$json.ai_summary, $json.ai_category, $json.id, $json.ai_processing_started_at] }}"
+                                                     }
+                                     },
+                      "type":  "n8n-nodes-base.postgres",
+                      "typeVersion":  2.6,
+                      "position":  [
+                                       1184,
+                                       -144
+                                   ],
+                      "id":  "fd1ed86f-0460-4dc8-b51d-f6891c7645e5",
+                      "name":  "Execute a SQL query1"
+                  },
+                  {
+                      "parameters":  {
+                                         "modelId":  {
+                                                         "__rl":  true,
+                                                         "value":  "models/gemini-3.1-flash-lite",
+                                                         "mode":  "id"
+                                                     },
+                                         "messages":  {
+                                                          "values":  [
+                                                                         {
+                                                                             "content":  "=請根據以下設備申請，使用繁體中文整理資料。\n\n設備類型：{{ $json.equipment_type }}\n數量：{{ $json.quantity }}\n申請理由：{{ $json.request_reason }}\n\n規則：\n1. 只使用提供的資料，不推測採購、借用等取得方式。\n2. 摘要簡潔描述設備、數量及申請理由。\n3. 用途分類使用簡短文字。\n4. 請回傳 JSON，包含兩個字串欄位：\n   \"ai_summary\" 和 \"ai_category\"。"
+                                                                         }
+                                                                     ]
+                                                      },
+                                         "jsonOutput":  true,
+                                         "builtInTools":  {
+
+                                                          },
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "type":  "@n8n/n8n-nodes-langchain.googleGemini",
+                      "typeVersion":  1.2,
+                      "position":  [
+                                       560,
+                                       -16
+                                   ],
+                      "id":  "fd714d10-e82f-4c8a-9586-3024a13b98d7",
+                      "name":  "Message a model",
+                      "retryOnFail":  true,
+                      "waitBetweenTries":  5000,
+                      "onError":  "continueErrorOutput"
+                  },
+                  {
+                      "parameters":  {
+                                         "jsCode":  "return $input.all().map((item) =\u003e {\n  const text = item.json.content?.parts?.[0]?.text;\n\n  if (typeof text !== \u0027string\u0027) {\n    throw new Error(\u0027Gemini 回應中沒有找到文字內容\u0027);\n  }\n\n  let result;\n  try {\n    result = JSON.parse(text);\n  } catch {\n    throw new Error(\u0027Gemini 回應不是有效的 JSON\u0027);\n  }\n\n  if (\n    typeof result.ai_summary !== \u0027string\u0027 ||\n    !result.ai_summary.trim() ||\n    typeof result.ai_category !== \u0027string\u0027 ||\n    !result.ai_category.trim()\n  ) {\n    throw new Error(\u0027Gemini 回應缺少有效的摘要或分類\u0027);\n  }\n\n  return {\n    json: {\n      id: $(\u0027Execute a SQL query\u0027).first().json.id,\n      ai_processing_started_at:\n        $(\u0027Execute a SQL query\u0027).first().json.ai_processing_started_at,\n      ai_summary: result.ai_summary.trim(),\n      ai_category: result.ai_category.trim(),\n    },\n  };\n});"
+                                     },
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       928,
+                                       -128
+                                   ],
+                      "id":  "11c3ccac-6291-4590-a373-f64fe609c076",
+                      "name":  "Code in JavaScript",
+                      "onError":  "continueErrorOutput"
+                  },
+                  {
+                      "parameters":  {
+                                         "operation":  "executeQuery",
+                                         "query":  "UPDATE equipment_requests\nSET ai_status = \u0027failed\u0027\nWHERE id = $1::bigint\n  AND ai_status = \u0027processing\u0027\n  AND ai_processing_started_at = $2::timestamptz\nRETURNING id, ai_status;",
+                                         "options":  {
+                                                         "queryReplacement":  "={{\n  [\n    $(\u0027Execute a SQL query\u0027).first().json.id,\n    $(\u0027Execute a SQL query\u0027).first().json.ai_processing_started_at\n  ]\n}}"
+                                                     }
+                                     },
+                      "type":  "n8n-nodes-base.postgres",
+                      "typeVersion":  2.6,
+                      "position":  [
+                                       1120,
+                                       64
+                                   ],
+                      "id":  "77483089-6ea3-4d0d-b080-f5763f168992",
+                      "name":  "Execute a SQL query2"
+                  },
+                  {
+                      "parameters":  {
+                                         "rule":  {
+                                                      "interval":  [
+                                                                       {
+                                                                           "field":  "minutes"
+                                                                       }
+                                                                   ]
+                                                  }
+                                     },
+                      "type":  "n8n-nodes-base.scheduleTrigger",
+                      "typeVersion":  1.3,
+                      "position":  [
+                                       -16,
+                                       -144
+                                   ],
+                      "id":  "7749c419-5380-460c-81b6-5a5911e1df8e",
+                      "name":  "Schedule Trigger"
+                  },
+                  {
+                      "parameters":  {
+                                         "conditions":  {
+                                                            "options":  {
+                                                                            "caseSensitive":  true,
+                                                                            "leftValue":  "",
+                                                                            "typeValidation":  "strict",
+                                                                            "version":  3
+                                                                        },
+                                                            "conditions":  [
+                                                                               {
+                                                                                   "id":  "8fe3e019-88b7-4f57-b101-07970f2d12ae",
+                                                                                   "leftValue":  "={{ $json.id ?? \u0027\u0027 }}",
+                                                                                   "rightValue":  "",
+                                                                                   "operator":  {
+                                                                                                    "type":  "string",
+                                                                                                    "operation":  "notEmpty",
+                                                                                                    "singleValue":  true
+                                                                                                }
+                                                                               }
+                                                                           ],
+                                                            "combinator":  "and"
+                                                        },
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "type":  "n8n-nodes-base.if",
+                      "typeVersion":  2.3,
+                      "position":  [
+                                       336,
+                                       0
+                                   ],
+                      "id":  "adaac3b7-0aa5-4a1a-82f5-ecc89a8becaa",
+                      "name":  "If"
+                  },
+                  {
+                      "parameters":  {
+                                         "operation":  "executeQuery",
+                                         "query":  "UPDATE equipment_requests\nSET ai_status = \u0027failed\u0027\nWHERE ai_status = \u0027processing\u0027\n  AND ai_processing_started_at \u003c NOW() - INTERVAL \u002715 minutes\u0027\nRETURNING id, ai_status, ai_processing_started_at;",
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "type":  "n8n-nodes-base.postgres",
+                      "typeVersion":  2.6,
+                      "position":  [
+                                       160,
+                                       -160
+                                   ],
+                      "id":  "191f39c7-0998-4749-94e8-2e73a368f876",
+                      "name":  "標記 AI 整理逾時"
+                  }
+              ],
+    "connections":  {
+                        "When clicking ‘Execute workflow’":  {
+                                                                 "main":  [
+                                                                              [
+                                                                                  {
+                                                                                      "node":  "Execute a SQL query",
+                                                                                      "type":  "main",
+                                                                                      "index":  0
+                                                                                  }
+                                                                              ]
+                                                                          ]
+                                                             },
+                        "Execute a SQL query":  {
+                                                    "main":  [
+                                                                 [
+                                                                     {
+                                                                         "node":  "If",
+                                                                         "type":  "main",
+                                                                         "index":  0
+                                                                     }
+                                                                 ]
+                                                             ]
+                                                },
+                        "Message a model":  {
+                                                "main":  [
+                                                             [
+                                                                 {
+                                                                     "node":  "Code in JavaScript",
+                                                                     "type":  "main",
+                                                                     "index":  0
+                                                                 }
+                                                             ],
+                                                             [
+                                                                 {
+                                                                     "node":  "Execute a SQL query2",
+                                                                     "type":  "main",
+                                                                     "index":  0
+                                                                 }
+                                                             ]
+                                                         ]
+                                            },
+                        "Code in JavaScript":  {
+                                                   "main":  [
+                                                                [
+                                                                    {
+                                                                        "node":  "Execute a SQL query1",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ],
+                                                                [
+                                                                    {
+                                                                        "node":  "Execute a SQL query2",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ]
+                                                            ]
+                                               },
+                        "Schedule Trigger":  {
+                                                 "main":  [
+                                                              [
+                                                                  {
+                                                                      "node":  "Execute a SQL query",
+                                                                      "type":  "main",
+                                                                      "index":  0
+                                                                  },
+                                                                  {
+                                                                      "node":  "標記 AI 整理逾時",
+                                                                      "type":  "main",
+                                                                      "index":  0
+                                                                  }
+                                                              ]
+                                                          ]
+                                             },
+                        "If":  {
+                                   "main":  [
+                                                [
+                                                    {
+                                                        "node":  "Message a model",
+                                                        "type":  "main",
+                                                        "index":  0
+                                                    }
+                                                ]
+                                            ]
+                               }
+                    },
+    "settings":  {
+                     "executionOrder":  "v1",
+                     "binaryMode":  "separate",
+                     "availableInMCP":  false
+                 }
+}
